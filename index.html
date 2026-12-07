@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TuneNebula — choose your music folder</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; background: #0b0d12; color: #e6e8ee;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh; text-align: center;
+  }
+  .wrap { padding: 28px; max-width: 420px; }
+  h1 { font-size: 21px; margin: 0 0 10px; }
+  p { color: #a7adba; font-size: 14px; line-height: 1.55; margin: 0 0 18px; }
+  button {
+    background: #8b9dff; color: #10131a; border: 0; border-radius: 12px;
+    padding: 15px 24px; font-size: 16px; font-weight: 600; width: 100%;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .5; }
+  .status { margin-top: 14px; font-size: 13px; color: #8b93a3; word-break: break-word; }
+  .err { color: #ff9a8a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Choose your music folder</h1>
+  <p>Google's picker opens here. The folder you choose becomes visible to TuneNebula,
+     and everything inside it is included.</p>
+  <button id="open" disabled>Loading…</button>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+  // Inputs arrive in the URL fragment: /#token=...&key=...&app=...
+  // Fragments are never sent to a server, so the token stays out of logs.
+  function params() {
+    var raw = (location.hash || "").replace(/^#/, "");
+    var out = {};
+    raw.split("&").forEach(function (pair) {
+      if (!pair) return;
+      var i = pair.indexOf("=");
+      var k = decodeURIComponent(i < 0 ? pair : pair.slice(0, i));
+      var v = decodeURIComponent(i < 0 ? "" : pair.slice(i + 1));
+      out[k] = v;
+    });
+    return out;
+  }
+
+  var input = params();
+  var statusEl = document.getElementById("status");
+  var button = document.getElementById("open");
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.className = "status" + (isError ? " err" : "");
+  }
+
+  function fail(text) {
+    setStatus(text, true);
+    // Let the app know, so it does not sit on a spinner.
+    setTimeout(function () {
+      location.href = "tunebula://drive-picked?error=" + encodeURIComponent(text);
+    }, 1200);
+  }
+
+  if (!input.token) {
+    fail("No access token was passed to this page. Return to TuneNebula and try again.");
+  } else {
+    loadPicker();
+  }
+
+  function loadPicker() {
+    var script = document.createElement("script");
+    script.src = "https://apis.google.com/js/api.js";
+    script.onload = function () {
+      gapi.load("picker", function () {
+        button.disabled = false;
+        button.textContent = "Open Google Picker";
+        setStatus("Signed in. Choose the folder that holds your music.");
+      });
+    };
+    script.onerror = function () { fail("Could not load Google's picker script."); };
+    document.head.appendChild(script);
+  }
+
+  button.addEventListener("click", function () {
+    try {
+      var view = new google.picker.DocsView(google.picker.ViewId.FOLDERS)
+        .setSelectFolderEnabled(true)
+        .setIncludeFolders(true)
+        .setMimeTypes("application/vnd.google-apps.folder");
+
+      var builder = new google.picker.PickerBuilder()
+        .addView(view)
+        .setOAuthToken(input.token)
+        .setTitle("Choose your music folder")
+        .setCallback(onPicked);
+
+      if (input.key) builder.setDeveloperKey(input.key);
+      if (input.app) builder.setAppId(input.app);
+
+      builder.build().setVisible(true);
+    } catch (e) {
+      fail("Picker error: " + e);
+    }
+  });
+
+  function onPicked(data) {
+    if (!data || !data.action) return;
+    if (data.action === google.picker.Action.PICKED) {
+      var docs = data.docs || [];
+      if (!docs.length) return;
+      var ids = docs.map(function (d) { return d.id; }).join(",");
+      var names = docs.map(function (d) { return encodeURIComponent(d.name || "Drive folder"); }).join(",");
+      setStatus("Selected " + docs[0].name + ". Returning to TuneNebula…");
+      location.href = "tunebula://drive-picked?ids=" + encodeURIComponent(ids) + "&names=" + names;
+    } else if (data.action === google.picker.Action.CANCEL) {
+      setStatus("Cancelled. You can close this tab and try again.");
+      location.href = "tunebula://drive-picked?cancelled=1";
+    }
+  }
+</script>
+</body>
+</html>
